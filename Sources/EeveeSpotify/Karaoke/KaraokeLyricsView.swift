@@ -18,6 +18,7 @@ struct KaraokeLyricsView: View {
                     KaraokeGlassBackground().ignoresSafeArea()
                 } else {
                     KaraokeBackgroundView()
+                        .saturation(2.5)
                 }
 
                 Color.black
