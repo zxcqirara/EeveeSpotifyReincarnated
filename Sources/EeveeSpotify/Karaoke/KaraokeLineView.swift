@@ -30,8 +30,8 @@ struct KaraokeLineView: View {
             }
         }
         .frame(width: availableWidth)
-        .opacity(isActiveLine ? 1.0 : 0.4)
-        .blur(radius: isActiveLine ? 0 : CGFloat(UserDefaults.karaokeOptions.blurIntensity))
+        .opacity(isActiveLine ? 1.0 : 0.6)
+        .blur(radius: isActiveLine ? 0 : min(1.0, CGFloat(UserDefaults.karaokeOptions.blurIntensity)))
         .scaleEffect(isActiveLine ? 1.0 : 0.97, anchor: .center)
         .animation(.easeOut(duration: 0.35), value: isActiveLine)
         // Mirrors word/row order for RTL lines; the fill gradient is flipped separately below.
@@ -107,8 +107,8 @@ private struct KaraokeSyllableTextView: View {
                     stops: [
                         .init(color: .white, location: 0),
                         .init(color: .white, location: progress),
-                        .init(color: .white.opacity(0.35), location: progress),
-                        .init(color: .white.opacity(0.35), location: 1),
+                        .init(color: .white.opacity(isActiveLine ? 0.6 : 1.0), location: progress),
+                        .init(color: .white.opacity(isActiveLine ? 0.6 : 1.0), location: 1),
                     ],
                     startPoint: gradientStart,
                     endPoint: gradientEnd

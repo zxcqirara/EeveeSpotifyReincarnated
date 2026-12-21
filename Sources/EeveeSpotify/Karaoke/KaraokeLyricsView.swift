@@ -19,6 +19,12 @@ struct KaraokeLyricsView: View {
                 } else {
                     KaraokeBackgroundView()
                 }
+
+                Color.black
+                    .opacity(0.35)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+
                 if let lyrics = model.lyrics {
                     content(lyrics: lyrics, layouts: model.layouts, screenWidth: geo.size.width)
                         // A new song starts from its own scroll position and state.

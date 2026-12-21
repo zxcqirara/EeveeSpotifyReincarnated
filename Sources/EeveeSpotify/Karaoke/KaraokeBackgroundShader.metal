@@ -84,5 +84,16 @@ fragment float4 karaoke_bg_fragment(
     }
     color /= float(taps);
 
+    float luminance = dot(
+        color.rgb,
+        float3(0.2126, 0.7152, 0.0722)
+    );
+
+    color.rgb = clamp(
+        mix(float3(luminance), color.rgb, 2.5),
+        0.0,
+        1.0
+    );
+
     return color;
 }
