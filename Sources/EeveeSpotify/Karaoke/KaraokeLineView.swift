@@ -75,7 +75,8 @@ private struct KaraokeWordView: View {
         .scaleEffect(scale)
         // Curve offsets are em fractions; 28 is the syllable font size.
         .offset(y: CGFloat(yOffsetFraction) * 28)
-        .shadow(color: .white.opacity(glow * 0.8), radius: CGFloat(glow * 8))
+        .shadow(color: .white.opacity(isActiveLine ? 0.13 + glow * 0.52 : 0), radius: 3)
+                .shadow(color: .white.opacity(isActiveLine ? glow * 0.38 : 0), radius: 10)
         .animation(.linear(duration: 1.0 / 30.0), value: wordProgress)
     }
 }

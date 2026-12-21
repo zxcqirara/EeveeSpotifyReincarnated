@@ -25,6 +25,7 @@ private let karaokeObserver = EeveeKaraokeObserver()
     }
 
     @objc func player(_ player: AnyObject, stateDidChange newState: AnyObject) {
+        KaraokePlayerCommands.shared.captureCallbackPlayer(player)
         KaraokePlaybackTracker.shared.processStateChange(state: newState)
         DispatchQueue.main.async {
             KaraokeGestureTrigger.shared.attachIfNeeded()
@@ -32,6 +33,7 @@ private let karaokeObserver = EeveeKaraokeObserver()
     }
 
     @objc func player(_ player: AnyObject, stateDidChange newState: AnyObject, fromState oldState: AnyObject) {
+        KaraokePlayerCommands.shared.captureCallbackPlayer(player)
         KaraokePlaybackTracker.shared.processStateChange(state: newState)
         DispatchQueue.main.async {
             KaraokeGestureTrigger.shared.attachIfNeeded()
@@ -87,6 +89,7 @@ class KaraokePlayerServiceObserverHook: ClassHook<NSObject> {
     }
 
     func addPlayerObserver(_ observer: AnyObject) {
+        KaraokePlayerCommands.shared.captureCallbackPlayer(target)
         orig.addPlayerObserver(observer)
         if !karaokeObserverRegistered {
             karaokeObserverRegistered = true
@@ -123,6 +126,7 @@ class KaraokeStateObservableProbeHook: ClassHook<NSObject> {
 
     func provideStateObservable() -> AnyObject {
         let observable = orig.provideStateObservable()
+        KaraokePlayerCommands.shared.capture(observable: observable, service: target)
         if !didDumpStateObservable {
             didDumpStateObservable = true
             karaokeDumpClassMethods("stateObservable", of: observable)
