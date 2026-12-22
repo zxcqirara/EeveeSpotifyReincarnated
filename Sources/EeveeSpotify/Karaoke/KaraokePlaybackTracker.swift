@@ -86,7 +86,8 @@ final class KaraokePlaybackTracker {
         let durationRaw = (safeValue("duration") as? NSNumber)?.doubleValue ?? 0
         let positionRaw: Double = (safeValue("position") as? NSNumber)?.doubleValue ?? lastPosition
         let playbackSpeed: Double = (safeValue("playbackSpeed") as? NSNumber)?.doubleValue ?? lastPlaybackSpeed
-        let isPlaying: Bool = (safeValue("isPlaying") as? Bool) ?? lastIsPlaying
+        let isPaused = (safeValue("isPaused") as? Bool) ?? false
+        let isPlaying: Bool = ((safeValue("isPlaying") as? Bool) ?? lastIsPlaying) && !isPaused
 
         // A state whose item is not a music track (podcast episode, ad, local file)
         // means the previous track's lyrics no longer apply.
@@ -170,156 +171,106 @@ final class KaraokePlaybackTracker {
     }
 }
 
-// Karaoke UI upgrade v1
-// Commands are sent only to a live Spotify object and only when the
-// Objective-C method signature matches the call we intend to make.
+// Karaoke native playback bridge v2
+// Reuse the same playback controller as PlayerGestures. Do not send
+// guessed commands or construct private command-options objects.
 final class KaraokePlayerCommands {
   static let shared = KaraokePlayerCommands()
-  private weak var observable: NSObject?
-  private weak var service: NSObject?
-  private weak var stateful: NSObject?
-  private weak var callbackPlayer: NSObject?
+  private var inspectedClasses = Set<String>()
   private init() {}
 
-  func capture(observable object: AnyObject, service owner: AnyObject) {
-    DispatchQueue.main.async {
-      self.observable = object as? NSObject
-      let newService = owner as? NSObject
-      if self.service !== newService || self.stateful == nil {
-        self.service = newService
-        self.stateful = self.resolveStateful()
-      }
+  // The protocol is the existing one used by PlayerGestures.
+  // Check that the retained-by-Spotify controller exposes the selectors
+  // before making the protocol cast, exactly as with the gesture bridge.
+  private func native(_ required: [String]) -> NowPlayingPlayback? {
+    guard let controller = PlayerGestures.playback,
+          required.allSatisfy({ controller.responds(to: NSSelectorFromString($0)) })
+    else { return nil }
+    return unsafeBitCast(controller, to: NowPlayingPlayback.self)
+  }
+
+  var isPlaying: Bool {
+    if let player = native(["isPaused"]) {
+      return !player.isPaused
     }
-  }
-
-  func captureCallbackPlayer(_ object: AnyObject) {
-    DispatchQueue.main.async {
-      self.callbackPlayer = object as? NSObject
-    }
-  }
-
-  private let playNames = ["resume", "play", "resumePlayback", "playPlayback"]
-  private let pauseNames = ["pause", "pausePlayback"]
-  private let toggleNames = ["togglePlayPause", "togglePlayback", "playPause"]
-  private let nextNames = ["skipToNextTrack", "skipToNext", "nextTrack"]
-  private let previousNames = ["skipToPreviousTrack", "skipToPrevious", "previousTrack"]
-  private let seekNames = ["seekTo:", "seekToPosition:", "seekToMs:", "seekToPositionInMs:"]
-
-  // Called on the UI thread. Some Spotify versions expose commands on
-  // provideStatefulPlayer rather than the observer-facing object.
-  private func resolveStateful() -> NSObject? {
-    if let service = service {
-      let selector = NSSelectorFromString("provideStatefulPlayer")
-      if let method = class_getInstanceMethod(object_getClass(service), selector),
-         method_getNumberOfArguments(method) == 2,
-         returnType(method).hasPrefix("@"),
-         let object = service.perform(selector)?.takeUnretainedValue() as? NSObject {
-        return object
-      }
-    }
-    return nil
-  }
-
-  private func targets() -> [NSObject] {
-    var result: [NSObject] = []
-    for candidate in [stateful, callbackPlayer, observable, service] {
-      if let candidate = candidate, !result.contains(where: { $0 === candidate }) {
-        result.append(candidate)
-      }
-    }
-    return result
-  }
-
-  private func returnType(_ method: Method) -> String {
-    let raw = method_copyReturnType(method)
-    defer { free(raw) }
-    return String(cString: raw)
-  }
-
-  private func argumentType(_ method: Method) -> String {
-    guard let raw = method_copyArgumentType(method, 2) else { return "" }
-    defer { free(raw) }
-    return String(cString: raw)
-  }
-
-  private func find(_ names: [String], scalar: Bool = false)
-    -> (NSObject, Selector, Method)? {
-    for object in targets() {
-      for name in names {
-        let selector = NSSelectorFromString(name)
-        guard object.responds(to: selector),
-              let method = class_getInstanceMethod(object_getClass(object), selector),
-              returnType(method) == "v",
-              method_getNumberOfArguments(method) == (scalar ? 3 : 2)
-        else { continue }
-        if scalar && !["d", "f", "q", "Q", "i", "I"].contains(argumentType(method)) {
-          continue
-        }
-        return (object, selector, method)
-      }
-    }
-    return nil
+    return KaraokePlaybackTracker.shared.isPlaying()
   }
 
   func canToggle(isPlaying: Bool) -> Bool {
-    find(isPlaying ? pauseNames : playNames) != nil || find(toggleNames) != nil
+    native(["setPaused:", "isPaused"]) != nil
   }
-  var canNext: Bool { find(nextNames) != nil }
-  var canPrevious: Bool { find(previousNames) != nil }
-  var canSeek: Bool { find(seekNames, scalar: true) != nil }
 
-  private func send(_ names: [String]) -> Bool {
-    guard let (object, selector, method) = find(names) else { return false }
-    typealias Function = @convention(c) (AnyObject, Selector) -> Void
-    let function = unsafeBitCast(method_getImplementation(method), to: Function.self)
-    function(object, selector)
-    return true
+  var canNext: Bool {
+    native(["skipToNextWhileDragging:"]) != nil
+  }
+
+  var canPrevious: Bool {
+    native(["skipToPreviousWhileDragging:"]) != nil
+  }
+
+  var canSeek: Bool {
+    guard let player = native(["seekingAllowed", "seekForwardBySeconds:", "seekBackwardBySeconds:"]) else {
+      return false
+    }
+    return player.seekingAllowed
   }
 
   func toggle(isPlaying: Bool) {
-    if !send(isPlaying ? pauseNames : playNames) {
-      _ = send(toggleNames)
-    }
+    guard let player = native(["setPaused:", "isPaused"]) else { return }
+    // Read the current native state at tap time, not the last rendered value.
+    let paused = !player.isPaused
+    player.setPaused(paused)
+    writeDebugLog("[KaraokeTransport] setPaused=\(paused)")
   }
-  func next() { _ = send(nextNames) }
-  func previous() { _ = send(previousNames) }
+
+  func next() {
+    guard let player = native(["skipToNextWhileDragging:"]) else { return }
+    player.skipToNextWhileDragging(false)
+    writeDebugLog("[KaraokeTransport] next")
+  }
+
+  func previous() {
+    guard let player = native(["skipToPreviousWhileDragging:"]) else { return }
+    player.skipToPreviousWhileDragging(false)
+    writeDebugLog("[KaraokeTransport] previous")
+  }
 
   @discardableResult
   func seek(toMs milliseconds: Int) -> Bool {
     guard milliseconds >= 0,
-          let (object, selector, method) = find(seekNames, scalar: true)
+          let player = native(["seekingAllowed", "seekForwardBySeconds:", "seekBackwardBySeconds:"]),
+          player.seekingAllowed
     else { return false }
-    let type = argumentType(method)
-    let impl = method_getImplementation(method)
-    let explicitlyMs = NSStringFromSelector(selector).lowercased().contains("ms")
-    // Follow the existing SponsorBlock convention: a Double seek is
-    // in seconds unless the selector explicitly mentions ms.
-    // Other supported numeric encodings use milliseconds.
-    let ms = Double(milliseconds)
-    let floating = type == "d" && !explicitlyMs ? ms / 1000 : ms
-    switch type {
-    case "d":
-      typealias F = @convention(c) (AnyObject, Selector, Double) -> Void
-      unsafeBitCast(impl, to: F.self)(object, selector, floating)
-    case "f":
-      typealias F = @convention(c) (AnyObject, Selector, Float) -> Void
-      unsafeBitCast(impl, to: F.self)(object, selector, Float(floating))
-    case "q":
-      typealias F = @convention(c) (AnyObject, Selector, Int64) -> Void
-      unsafeBitCast(impl, to: F.self)(object, selector, Int64(milliseconds))
-    case "Q":
-      typealias F = @convention(c) (AnyObject, Selector, UInt64) -> Void
-      unsafeBitCast(impl, to: F.self)(object, selector, UInt64(milliseconds))
-    case "i":
-      typealias F = @convention(c) (AnyObject, Selector, Int32) -> Void
-      unsafeBitCast(impl, to: F.self)(object, selector, Int32(clamping: milliseconds))
-    case "I":
-      typealias F = @convention(c) (AnyObject, Selector, UInt32) -> Void
-      unsafeBitCast(impl, to: F.self)(object, selector, UInt32(clamping: milliseconds))
-    default:
-      return false
+
+    let currentMs = KaraokePlaybackTracker.shared.currentPositionMs()
+    let delta = (Double(milliseconds) - Double(currentMs)) / 1000.0
+    guard delta.isFinite else { return false }
+    if delta > 0 {
+      player.seekForwardBySeconds(delta)
+    } else if delta < 0 {
+      player.seekBackwardBySeconds(-delta)
     }
-    writeDebugLog("[Karaoke] seek \(milliseconds)ms via \(NSStringFromSelector(selector)) type=\(type)")
+    writeDebugLog("[KaraokeTransport] seek target=\(milliseconds)ms delta=\(delta)s")
     return true
+  }
+
+  // Read-only diagnostic: if a future version removes the native
+  // controller, retain actual backend signatures in the debug log.
+  func inspect(_ object: AnyObject) {
+    guard let object = object as? NSObject else { return }
+    DispatchQueue.main.async {
+      let name = NSStringFromClass(type(of: object))
+      guard self.inspectedClasses.insert(name).inserted else { return }
+      let names = ["pause:", "resume:", "seekTo:",
+                   "skipToNextTrackWithOptions:", "skipToPreviousTrackWithOptions:"]
+      for name in names {
+        let sel = NSSelectorFromString(name)
+        guard let method = class_getInstanceMethod(object_getClass(object), sel)
+        else { continue }
+        let raw: UnsafePointer<CChar>? = method_getTypeEncoding(method)
+        let encoding = raw.map { String(cString: $0) } ?? "?"
+        writeDebugLog("[KaraokeTransport] backend \(name) encoding=\(encoding)")
+      }
+    }
   }
 }

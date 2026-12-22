@@ -3,9 +3,10 @@ import Orion
 import UIKit
 
 struct PlayerGesturesGroup: HookGroup {}
+struct PlayerPlaybackCaptureGroup: HookGroup {}
 struct PlayerTiltSuppressGroup: HookGroup {}
 
-@objc private protocol NowPlayingPlayback {
+@objc protocol NowPlayingPlayback {
     func seekForwardBySeconds(_ seconds: Double)
     func seekBackwardBySeconds(_ seconds: Double)
     func skipToNextWhileDragging(_ dragging: Bool)
@@ -127,12 +128,13 @@ final class PlayerGestures: NSObject, UIGestureRecognizerDelegate {
 }
 
 class PlayerPlaybackControllerHook: ClassHook<NSObject> {
-    typealias Group = PlayerGesturesGroup
+    typealias Group = PlayerPlaybackCaptureGroup
     static let targetName = "SPTNowPlayingPlaybackControllerImplementation"
 
     func initWithPlayer(_ player: AnyObject?, testManager: AnyObject?, inStreamClient: AnyObject?) -> Target {
         let controller = orig.initWithPlayer(player, testManager: testManager, inStreamClient: inStreamClient)
         PlayerGestures.playback = controller
+        writeDebugLog("[KaraokeTransport] native controller captured: \(NSStringFromClass(type(of: controller)))")
         return controller
     }
 }
@@ -158,7 +160,29 @@ class PlayerTiltSuppressHook: ClassHook<UIView> {
     }
 }
 
+
+// Karaoke native playback bridge v2
+private var playerPlaybackCaptureActivated = false
+
+func activatePlayerPlaybackCapture() {
+    guard !playerPlaybackCaptureActivated else { return }
+    playerPlaybackCaptureActivated = true
+    let name = PlayerPlaybackControllerHook.targetName
+    guard let cls = NSClassFromString(name) else {
+        writeDebugLog("[KaraokeTransport] native controller class missing: \(name)")
+        return
+    }
+    let initializer = NSSelectorFromString("initWithPlayer:testManager:inStreamClient:")
+    guard class_getInstanceMethod(cls, initializer) != nil else {
+        writeDebugLog("[KaraokeTransport] native controller initializer missing: \(name)")
+        return
+    }
+    PlayerPlaybackCaptureGroup().activate()
+    writeDebugLog("[KaraokeTransport] native controller capture activated")
+}
+
 func activatePlayerGestures() {
+    activatePlayerPlaybackCapture()
     let options = PlayerGestures.options
     guard options.doubleTap != .off else { return }
     let start = CFAbsoluteTimeGetCurrent()

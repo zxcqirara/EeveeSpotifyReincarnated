@@ -259,7 +259,7 @@ private struct KaraokeTransportBar: View {
 
   var body: some View {
     let player = KaraokePlayerCommands.shared
-    let playing = KaraokePlaybackTracker.shared.isPlaying()
+    let playing = player.isPlaying
     let elapsed = Double(currentMs) / 1000
     let length = duration
     let seekable = player.canSeek && length.isFinite && length > 0
